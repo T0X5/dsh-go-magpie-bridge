@@ -1,0 +1,520 @@
+/* global window, document, fetch */
+/**
+ * dsh-magpie-bridge — 浏览器半侧。
+ *
+ * 1) conversation.input.left：输入框旁的「重建桥接」按钮
+ * 2) plugins.detail.actions：插件详情页顶部的「重建桥接」按钮
+ * 3) plugins.detail.section：插件详情页的桥接状态区块（只读检查 + 重建）
+ *
+ * 宿主半侧在 lib/index.js 提供 /api/magpie-bridge/status 与
+ * /api/magpie-bridge/resync 两条路由（Connection 仅限 owner 访问）。
+ */
+window.__ModuleLoader__.load({
+  id: 'dsh-magpie-bridge',
+  factory(require) {
+    const React = require('react')
+    const h = React.createElement
+    const NS = 'dsh-magpie-bridge'
+    const PKG = 'dsh-magpie-bridge'
+    const STATUS_API = '/api/magpie-bridge/status'
+    const RESYNC_API = '/api/magpie-bridge/resync'
+    const NOTICE_MS = 9000
+
+    const DICTIONARIES = {
+      zh: {
+        relink: '重建桥接',
+        relinking: '正在重建…',
+        resyncHint: '重新检查并补齐 Magpie 桥接链接（skills / AGENTS.md / cordis.patch.yml）',
+        failed: '重建失败，请查看引擎日志',
+        sectionTitle: 'Magpie 桥接',
+        sectionDesc:
+          '让 DSH Go 使用 Magpie 的资源库（指令 / 技能）与 MCP 中枢。每次引擎启动会自动接桥，也可以在这里手动重建。',
+        loading: '正在检查桥接状态…',
+        statusFailed: '读取桥接状态失败',
+        bridgeLabel: '桥接目录',
+        bridgeMissing: '未找到 Magpie 桥接目录，请先启动 Magpie 服务',
+        stateLinked: '已链接',
+        stateMissing: '未链接',
+        stateStale: '需更新',
+        stateBlocked: '已占用',
+        linkNote: 'Magpie 桥接已就绪',
+      },
+      en: {
+        relink: 'Relink',
+        relinking: 'Relinking…',
+        resyncHint: 'Re-check and restore the Magpie bridge links (skills / AGENTS.md / cordis.patch.yml)',
+        failed: 'Relink failed; check the engine log',
+        sectionTitle: 'Magpie Bridge',
+        sectionDesc:
+          'Connects DSH Go to the Magpie library (instructions / skills) and MCP hub. Links are synced on every engine start and can be rebuilt here.',
+        loading: 'Checking bridge status…',
+        statusFailed: 'Could not read the bridge status',
+        bridgeLabel: 'Bridge folder',
+        bridgeMissing: 'Magpie bridge not found; start Magpie first',
+        stateLinked: 'Linked',
+        stateMissing: 'Missing',
+        stateStale: 'Needs update',
+        stateBlocked: 'Occupied',
+        linkNote: 'Magpie bridge is ready',
+      },
+    }
+
+    const tokens = {
+      text: 'var(--dsw-alias-label-primary, currentColor)',
+      secondary: 'var(--dsw-alias-label-secondary, currentColor)',
+      tertiary: 'var(--dsw-alias-label-tertiary, currentColor)',
+      caption: 'var(--dsw-alias-label-caption, var(--dsw-alias-label-tertiary, currentColor))',
+      border: 'var(--dsw-alias-border-l3, rgba(127,127,127,.45))',
+      cardFill: 'var(--dsw-alias-settings-card-fill, var(--dsw-alias-interactive-bg-secondary, transparent))',
+      cardStroke: 'var(--dsw-alias-settings-card-stroke, var(--dsw-alias-border-l1, transparent))',
+      success: 'var(--dsw-alias-state-success-primary, #2ea043)',
+      warning: 'var(--dsw-alias-state-warning-primary, #d97706)',
+      error: 'var(--dsw-alias-state-error-primary, #e5534b)',
+      radiusMd: 'var(--dsw-radius-md, 8px)',
+      radiusLg: 'var(--dsw-radius-xl, 12px)',
+    }
+
+    const STYLE = [
+      '.dshmb-btn{transition:background .12s ease}',
+      '.dshmb-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,.12))}',
+    ].join('\n')
+
+    function currentLocale(localeApi) {
+      try {
+        const active = localeApi?.getSnapshot?.()?.active
+        if (typeof active === 'string' && active !== '') return active
+      } catch {}
+      try {
+        const lang = typeof document !== 'undefined' && document.documentElement ? document.documentElement.lang : ''
+        if (lang) return lang
+      } catch {}
+      return 'zh'
+    }
+
+    async function callResync(localeApi) {
+      const response = await fetch(RESYNC_API, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ locale: currentLocale(localeApi) }),
+      })
+      let data
+      try {
+        data = await response.json()
+      } catch {
+        data = undefined
+      }
+      if (!response.ok || data?.ok !== true) {
+        const error = new Error(data?.message || 'HTTP ' + response.status)
+        error.userMessage = data?.message
+        throw error
+      }
+      return data
+    }
+
+    async function loadStatus(localeApi) {
+      const url = STATUS_API + '?locale=' + encodeURIComponent(currentLocale(localeApi))
+      const response = await fetch(url, { cache: 'no-store', credentials: 'same-origin' })
+      if (!response.ok) throw new Error('HTTP ' + response.status)
+      const data = await response.json()
+      if (data?.ok !== true || data.status === undefined) throw new Error('bad status payload')
+      return data.status
+    }
+
+    function noticeColor(kind) {
+      if (kind === 'ok') return tokens.success
+      if (kind === 'error') return tokens.error
+      return tokens.tertiary
+    }
+
+    function stateKey(state) {
+      if (state === 'linked') return 'stateLinked'
+      if (state === 'stale') return 'stateStale'
+      if (state === 'blocked') return 'stateBlocked'
+      return 'stateMissing'
+    }
+
+    function stateColor(state) {
+      if (state === 'linked') return tokens.success
+      if (state === 'stale') return tokens.warning
+      if (state === 'blocked') return tokens.error
+      return tokens.tertiary
+    }
+
+    function isOurSubject(subject) {
+      if (!subject || typeof subject !== 'object') return false
+      if (subject.kind === 'bundle') return subject.pkg?.name === PKG
+      if (subject.kind === 'row') {
+        return subject.pkg?.name === PKG || subject.row?.moduleName === PKG || subject.row?.rowId === PKG
+      }
+      return false
+    }
+
+    function BoltIcon() {
+      return h(
+        'svg',
+        {
+          width: 14,
+          height: 14,
+          viewBox: '0 0 24 24',
+          fill: 'none',
+          stroke: 'currentColor',
+          strokeWidth: 2,
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
+          'aria-hidden': 'true',
+          focusable: 'false',
+        },
+        h('path', {
+          d: 'M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z',
+        }),
+      )
+    }
+
+    function chipStyle(busy) {
+      return {
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 5,
+        height: 24,
+        padding: '0 6px',
+        border: 'none',
+        borderRadius: 6,
+        background: 'transparent',
+        color: tokens.tertiary,
+        font: 'inherit',
+        fontSize: 13,
+        lineHeight: '20px',
+        cursor: busy ? 'default' : 'pointer',
+        opacity: busy ? 0.6 : 1,
+        whiteSpace: 'nowrap',
+      }
+    }
+
+    function actionButtonStyle(busy) {
+      return {
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 6,
+        height: 28,
+        padding: '0 10px',
+        borderRadius: tokens.radiusMd,
+        border: '0.5px solid ' + tokens.border,
+        background: 'transparent',
+        color: tokens.text,
+        font: 'inherit',
+        fontSize: 13,
+        lineHeight: '20px',
+        cursor: busy ? 'default' : 'pointer',
+        opacity: busy ? 0.6 : 1,
+        whiteSpace: 'nowrap',
+      }
+    }
+
+    const styles = {
+      section: {
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 10,
+        padding: '12px 14px',
+        borderRadius: tokens.radiusLg,
+        border: '0.5px solid ' + tokens.cardStroke,
+        background: tokens.cardFill,
+        color: tokens.text,
+      },
+      sectionHead: {
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 12,
+        flexWrap: 'wrap',
+      },
+      sectionTitle: { margin: 0, fontSize: 14, fontWeight: 500, lineHeight: '22px' },
+      sectionDesc: { margin: 0, fontSize: 13, lineHeight: '20px', color: tokens.secondary },
+      hint: { margin: 0, fontSize: 12, lineHeight: '18px', color: tokens.caption },
+      statusBox: { display: 'flex', flexDirection: 'column', gap: 6 },
+      bridgeLine: { display: 'flex', alignItems: 'baseline', gap: 6, flexWrap: 'wrap', fontSize: 13, lineHeight: '20px' },
+      bridgeLabel: { color: tokens.tertiary },
+      code: {
+        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+        fontSize: 12,
+        color: tokens.text,
+        wordBreak: 'break-all',
+      },
+      entryList: { listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 4 },
+      entryRow: {
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 8,
+        fontSize: 13,
+        lineHeight: '20px',
+      },
+      entryLabel: {
+        color: tokens.secondary,
+        overflow: 'hidden',
+        textOverflow: 'ellipsis',
+        whiteSpace: 'nowrap',
+      },
+      notice: { margin: 0, fontSize: 12, lineHeight: '18px' },
+    }
+
+    function useResync(t, localeApi) {
+      const [busy, setBusy] = React.useState(false)
+      const [notice, setNotice] = React.useState(null)
+      const aliveRef = React.useRef(true)
+
+      React.useEffect(() => {
+        aliveRef.current = true
+        return () => {
+          aliveRef.current = false
+        }
+      }, [])
+
+      React.useEffect(() => {
+        if (notice === null) return undefined
+        const timer = setTimeout(() => {
+          setNotice(null)
+        }, NOTICE_MS)
+        return () => clearTimeout(timer)
+      }, [notice])
+
+      const run = React.useCallback(() => {
+        if (busy) return
+        setBusy(true)
+        setNotice({ kind: 'info', text: t('relinking') })
+        callResync(localeApi)
+          .then((data) => {
+            if (aliveRef.current) setNotice({ kind: 'ok', text: data.message || t('linkNote') })
+          })
+          .catch((error) => {
+            if (aliveRef.current) setNotice({ kind: 'error', text: error?.userMessage || t('failed') })
+          })
+          .finally(() => {
+            if (aliveRef.current) setBusy(false)
+          })
+      }, [busy, localeApi, t])
+
+      return { busy, notice, run }
+    }
+
+    function RelinkButton(props) {
+      const { t, localeApi } = props
+      const { busy, notice, run } = useResync(t, localeApi)
+      return h(
+        'div',
+        { style: { display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0 } },
+        h('style', null, STYLE),
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'dshmb-btn',
+            title: t('resyncHint'),
+            onClick: run,
+            disabled: busy,
+            style: chipStyle(busy),
+          },
+          h(BoltIcon),
+          h('span', { style: { whiteSpace: 'nowrap' } }, busy ? t('relinking') : t('relink')),
+        ),
+        notice
+          ? h(
+              'span',
+              {
+                role: 'status',
+                title: notice.text,
+                style: {
+                  fontSize: 12,
+                  lineHeight: '18px',
+                  color: noticeColor(notice.kind),
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  maxWidth: 160,
+                },
+              },
+              notice.text,
+            )
+          : null,
+      )
+    }
+
+    function DetailRelinkInner(props) {
+      const { t, localeApi } = props
+      const { busy, notice, run } = useResync(t, localeApi)
+      return h(
+        'div',
+        { style: { display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0 } },
+        h('style', null, STYLE),
+        notice
+          ? h(
+              'span',
+              {
+                role: 'status',
+                style: {
+                  fontSize: 12,
+                  lineHeight: '18px',
+                  color: noticeColor(notice.kind),
+                  maxWidth: 260,
+                },
+              },
+              notice.text,
+            )
+          : null,
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'dshmb-btn',
+            title: t('resyncHint'),
+            onClick: run,
+            disabled: busy,
+            style: actionButtonStyle(busy),
+          },
+          h(BoltIcon),
+          h('span', null, busy ? t('relinking') : t('relink')),
+        ),
+      )
+    }
+
+    function DetailRelink(props) {
+      if (!isOurSubject(props.subject)) return null
+      return h(DetailRelinkInner, { t: props.t, localeApi: props.localeApi })
+    }
+
+    function BridgeSectionInner(props) {
+      const { t, localeApi } = props
+      const [status, setStatus] = React.useState(undefined)
+      const [loadError, setLoadError] = React.useState(false)
+      const [reload, setReload] = React.useState(0)
+      const { busy, notice, run: resync } = useResync(t, localeApi)
+
+      React.useEffect(() => {
+        let alive = true
+        setLoadError(false)
+        loadStatus(localeApi)
+          .then((next) => {
+            if (alive) setStatus(next)
+          })
+          .catch(() => {
+            if (alive) setLoadError(true)
+          })
+        return () => {
+          alive = false
+        }
+      }, [localeApi, reload])
+
+      React.useEffect(() => {
+        if (notice?.kind === 'ok') setReload((count) => count + 1)
+      }, [notice])
+
+      const entries = Array.isArray(status?.entries) ? status.entries : []
+
+      return h(
+        'section',
+        { style: styles.section, 'data-magpie-bridge-section': '' },
+        h(
+          'div',
+          { style: styles.sectionHead },
+          h('h4', { style: styles.sectionTitle }, t('sectionTitle')),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'dshmb-btn',
+              title: t('resyncHint'),
+              onClick: resync,
+              disabled: busy,
+              style: actionButtonStyle(busy),
+            },
+            h(BoltIcon),
+            h('span', null, busy ? t('relinking') : t('relink')),
+          ),
+        ),
+        h('p', { style: styles.sectionDesc }, t('sectionDesc')),
+        status === undefined
+          ? h('p', { style: styles.hint }, loadError ? t('statusFailed') : t('loading'))
+          : h(
+              'div',
+              { style: styles.statusBox },
+              h(
+                'div',
+                { style: styles.bridgeLine },
+                h('span', { style: styles.bridgeLabel }, t('bridgeLabel')),
+                status.bridge === null || status.bridge === undefined
+                  ? h('span', { style: { color: tokens.warning } }, t('bridgeMissing'))
+                  : h('code', { style: styles.code }, String(status.bridge)),
+              ),
+              h(
+                'ul',
+                { style: styles.entryList },
+                entries.map((entry) =>
+                  h(
+                    'li',
+                    { key: entry.id, style: styles.entryRow },
+                    h('span', { style: styles.entryLabel }, entry.label),
+                    h('span', { style: { fontSize: 12, color: stateColor(entry.state), flexShrink: 0 } }, t(stateKey(entry.state))),
+                  ),
+                ),
+              ),
+            ),
+        notice
+          ? h('p', { role: 'status', style: { ...styles.notice, color: noticeColor(notice.kind) } }, notice.text)
+          : null,
+      )
+    }
+
+    function BridgeSection(props) {
+      if (!isOurSubject(props.subject)) return null
+      return h(BridgeSectionInner, { t: props.t, localeApi: props.localeApi })
+    }
+
+    return {
+      inject: ['slots', 'locale'],
+      apply(ctx) {
+        const t = ctx.locale.bind(NS)
+        ctx.effect(() => ctx.locale.register(NS, DICTIONARIES), 'dsh-magpie-bridge: dictionaries')
+
+        ctx.slots.inject('conversation.input.left', () =>
+          ctx.slots.register(
+            {
+              name: 'conversation.input.left',
+              id: 'dsh-magpie-bridge-relink',
+              order: 30,
+              locale: NS,
+              inject: () => ({ t, localeApi: ctx.locale }),
+            },
+            RelinkButton,
+          ),
+        )
+
+        ctx.slots.inject('plugins.detail.actions', () =>
+          ctx.slots.register(
+            {
+              name: 'plugins.detail.actions',
+              id: 'dsh-magpie-bridge-relink',
+              order: 20,
+              locale: NS,
+              inject: () => ({ t, localeApi: ctx.locale }),
+            },
+            DetailRelink,
+          ),
+        )
+
+        ctx.slots.inject('plugins.detail.section', () =>
+          ctx.slots.register(
+            {
+              name: 'plugins.detail.section',
+              id: 'dsh-magpie-bridge-status',
+              order: 20,
+              locale: NS,
+              inject: () => ({ t, localeApi: ctx.locale }),
+            },
+            BridgeSection,
+          ),
+        )
+      },
+    }
+  },
+})

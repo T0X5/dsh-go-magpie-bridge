@@ -13,7 +13,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
-import { BRIDGE_DIRS, describe as describeResult, syncBridge } from '../lib/bridge.js'
+import { BRIDGE_DIRS, describe as describeResult, inspectBridge, syncBridge } from '../lib/bridge.js'
 
 const roots = []
 
@@ -196,5 +196,64 @@ describe('syncBridge', () => {
     rmSync(join(ctx.storageRoot, BRIDGE_DIRS[0]), { recursive: true, force: true })
     const missing = syncBridge(ctx.options)
     assert.match(describeResult(missing, true), /未找到 Magpie 桥接目录/)
+  })
+})
+
+describe('inspectBridge', () => {
+  const states = (status) => Object.fromEntries(status.entries.map((entry) => [entry.id, entry.state]))
+
+  it('is read-only and reports missing before sync, linked after', () => {
+    const ctx = setup()
+    const before = inspectBridge(ctx.options)
+    assert.equal(before.bridge, BRIDGE_DIRS[0])
+    assert.deepEqual(states(before), { skills: 'missing', agents: 'missing', patch: 'missing' })
+    assert.throws(() => lstatSync(destinations(ctx).skills), { code: 'ENOENT' })
+
+    syncBridge(ctx.options)
+    const after = inspectBridge(ctx.options)
+    assert.deepEqual(states(after), { skills: 'linked', agents: 'linked', patch: 'linked' })
+    assert.equal(after.entries.every((entry) => entry.available), true)
+  })
+
+  it('reports blocked destinations and symlinked parents', () => {
+    const ctx = setup()
+    const paths = destinations(ctx)
+    mkdirSync(join(ctx.homeDir, '.agents'), { recursive: true })
+    writeFileSync(paths.agents, 'my instructions\n')
+    symlinkSync('/somewhere/else.yml', paths.patch)
+    assert.equal(states(inspectBridge(ctx.options)).agents, 'blocked')
+    assert.equal(states(inspectBridge(ctx.options)).patch, 'blocked')
+
+    const linkedParent = setup()
+    const outside = join(linkedParent.root, 'outside')
+    mkdirSync(outside, { recursive: true })
+    symlinkSync(outside, join(linkedParent.homeDir, '.agents'))
+    assert.equal(states(inspectBridge(linkedParent.options)).skills, 'blocked')
+    assert.equal(states(inspectBridge(linkedParent.options)).agents, 'blocked')
+  })
+
+  it('reports stale owned links when the channel changes or the bridge disappears', () => {
+    const ctx = setup()
+    const guestRoot = '/sdcard'
+    const debugStorage = makeRoot()
+    writeBridge(debugStorage, BRIDGE_DIRS[1])
+    syncBridge({ ...ctx.options, storageRoot: debugStorage, guestStorageRoot: guestRoot })
+    const switched = inspectBridge({ ...ctx.options, guestStorageRoot: guestRoot })
+    assert.equal(switched.bridge, BRIDGE_DIRS[0])
+    assert.deepEqual(states(switched), { skills: 'stale', agents: 'stale', patch: 'stale' })
+
+    rmSync(join(ctx.storageRoot, BRIDGE_DIRS[0]), { recursive: true, force: true })
+    const gone = inspectBridge({ ...ctx.options, guestStorageRoot: guestRoot })
+    assert.equal(gone.bridge, null)
+    assert.deepEqual(states(gone), { skills: 'stale', agents: 'stale', patch: 'stale' })
+    assert.equal(gone.entries.every((entry) => entry.available === false), true)
+  })
+
+  it('reports missing when the bridge has no sources yet', () => {
+    const ctx = setup()
+    rmSync(join(ctx.storageRoot, BRIDGE_DIRS[0]), { recursive: true, force: true })
+    const status = inspectBridge(ctx.options)
+    assert.equal(status.bridge, null)
+    assert.deepEqual(states(status), { skills: 'missing', agents: 'missing', patch: 'missing' })
   })
 })
