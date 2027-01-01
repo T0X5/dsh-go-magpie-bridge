@@ -324,6 +324,11 @@ describe('client bundle', () => {
     )
     const entry = find('conversation.input.left', 'dsh-magpie-bridge-relink')
     const face = entry.options.inject()
+    sandbox.window.innerHeight = 800
+    sandbox.document.querySelector = (selector) =>
+      selector === '[data-composer-card]'
+        ? { getBoundingClientRect: () => ({ top: 700, height: 120 }) }
+        : null
     const tree = harness.mount(entry.component, { t: face.t, localeApi: face.localeApi })
     assert.equal(portals.length, 0)
     findButton(tree).props.onClick()
@@ -332,6 +337,8 @@ describe('client bundle', () => {
     assert.ok(portal, 'toast is rendered through a portal')
     assert.equal(portal.props.container, sandbox.document.body)
     assert.match(textOf(portal), /Magpie 桥接已就绪/)
+    const toast = elements(portal, (el) => el.props?.className === 'dshmb-toast')[0]
+    assert.equal(toast.props.style.bottom, '110px', 'toast sits above the composer card')
     const directToast = (next.children ?? []).some(
       (child) => child && typeof child === 'object' && child.props?.className === 'dshmb-toast',
     )

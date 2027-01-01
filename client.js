@@ -90,10 +90,10 @@ window.__ModuleLoader__.load({
     const STYLE = [
       '.dshmb-btn{transition:background .12s ease}',
       '.dshmb-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,.12))}',
-      '.dshmb-toast{position:fixed;top:40px;left:50%;z-index:1100;pointer-events:none;display:flex;align-items:center;gap:8px;width:max-content;max-width:min(360px,calc(100vw - 32px));padding:10px 14px;border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-toast-bg,#1f2733);color:var(--dsw-alias-toast-label,#fff);font-size:13px;line-height:20px;box-shadow:var(--dsw-shadow-lv3,0 8px 24px rgba(0,0,0,.35));transform:translateX(-50%);animation:dshmb-toast-in .16s ease-out}',
+      '.dshmb-toast{position:fixed;left:50%;z-index:1100;pointer-events:none;display:flex;align-items:center;gap:8px;width:max-content;max-width:min(360px,calc(100vw - 32px));padding:10px 14px;border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-toast-bg,#1f2733);color:var(--dsw-alias-toast-label,#fff);font-size:13px;line-height:20px;box-shadow:var(--dsw-shadow-lv3,0 8px 24px rgba(0,0,0,.35));transform:translateX(-50%);animation:dshmb-toast-in .16s ease-out}',
       '.dshmb-toast-icon{flex:none;display:inline-flex;align-items:center}',
       '.dshmb-toast-text{min-width:0;overflow-wrap:anywhere}',
-      '@keyframes dshmb-toast-in{from{opacity:0;transform:translate(-50%,-6px)}to{opacity:1;transform:translate(-50%,0)}}',
+      '@keyframes dshmb-toast-in{from{opacity:0;transform:translate(-50%,6px)}to{opacity:1;transform:translate(-50%,0)}}',
       '@media (prefers-reduced-motion: reduce){.dshmb-toast{animation:none}}',
     ].join('\n')
 
@@ -202,7 +202,25 @@ window.__ModuleLoader__.load({
       )
     }
 
-    /** 顶部浮动提示：portal 到 body，完整显示结果文案，不挤占输入框行。 */
+    /**
+     * 底部浮动提示的位置：优先放在输入框卡片上方，避免盖住输入框；
+     * 找不到输入框时贴近屏幕底部（并避开安全区）。
+     */
+    function toastBottom() {
+      try {
+        if (typeof document !== 'undefined' && typeof window !== 'undefined') {
+          const card = document.querySelector?.('[data-composer-card]')
+          const rect = card?.getBoundingClientRect?.()
+          if (rect && rect.height > 0) {
+            const offset = Math.round(window.innerHeight - rect.top + 10)
+            if (offset > 0) return offset
+          }
+        }
+      } catch {}
+      return undefined
+    }
+
+    /** 底部浮动提示：portal 到 body，完整显示结果文案，不挤占输入框行。 */
     function toastNode(notice) {
       if (!notice) return null
       const node = h(
@@ -212,6 +230,12 @@ window.__ModuleLoader__.load({
           role: 'status',
           'aria-live': 'polite',
           'data-kind': notice.kind,
+          style: {
+            bottom:
+              typeof notice.bottom === 'number'
+                ? notice.bottom + 'px'
+                : 'calc(env(safe-area-inset-bottom, 0px) + 24px)',
+          },
         },
         h('style', null, STYLE),
         h(
@@ -348,13 +372,13 @@ window.__ModuleLoader__.load({
       const run = React.useCallback(() => {
         if (busy) return
         setBusy(true)
-        setNotice({ kind: 'info', text: t('relinking') })
+        setNotice({ kind: 'info', text: t('relinking'), bottom: toastBottom() })
         callResync(localeApi)
           .then((data) => {
-            if (aliveRef.current) setNotice({ kind: 'ok', text: data.message || t('linkNote') })
+            if (aliveRef.current) setNotice({ kind: 'ok', text: data.message || t('linkNote'), bottom: toastBottom() })
           })
           .catch((error) => {
-            if (aliveRef.current) setNotice({ kind: 'error', text: error?.userMessage || t('failed') })
+            if (aliveRef.current) setNotice({ kind: 'error', text: error?.userMessage || t('failed'), bottom: toastBottom() })
           })
           .finally(() => {
             if (aliveRef.current) setBusy(false)
