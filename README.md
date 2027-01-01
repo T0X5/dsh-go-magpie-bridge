@@ -1,6 +1,6 @@
 # dsh-magpie-bridge
 
-让 **DSH Go** 在每次引擎启动时自动接上 **Magpie Android** 桥接的轻量插件。
+让 **DSH Go** 在每次引擎启动时自动接上 **Magpie Android** 桥接的轻量插件，并把 DSH Go 的会话镜像到 Magpie 能读取的位置。
 
 Magpie 在共享存储维护桥接家目录 `Download/Magpie/dsh-go-home`（Debug 通道为 `Download/Magpie-debug/dsh-go-home`）。DSH Go 把下面三处链过去后，就能使用 Magpie 的资源库（指令 / 技能）和 Magpie MCP 中枢：
 
@@ -9,13 +9,21 @@ Magpie 在共享存储维护桥接家目录 `Download/Magpie/dsh-go-home`（Debu
 | `~/.agents/skills` | `skills/` |
 | `~/.agents/AGENTS.md` | `AGENTS.md` |
 | `~/.dsh/cordis.patch.yml` | `dsh-home.patch.yml` |
+| DSH Go 会话（单向镜像） | `sessions/` |
+
+DSH Go 的会话在 `$DSH_HOME/sessions`（引擎私有目录），而 Magpie 的会话页读取的是自己的 `$DSH_HOME/sessions`——在 Android 上就是桥接家目录。插件因此在引擎启动时以及之后每 15 秒，把真实会话增量镜像到桥接目录的 `sessions/`：
+
+- 只镜像真正的对话会话（`session-*`）和它们的 UUID 子代理会话；mnemon 内部产生的 `session-*`/`mnemon-run-*`/`mnemon-task-*` 不镜像，避免污染 Magpie 会话列表。
+- 会话文件是追加写入的 zstd 帧，已存在的镜像只复制新增尾部；源文件被重写/截断时整份重拷。
+- 镜像目录有自己的锁与状态文件，重复执行安全。
+- 这是单向镜像：在 Magpie 里删除会话只删镜像，下次同步会从 DSH Go 原会话恢复；要删除请以 DSH Go 为准。
 
 这三个链接位于 DSH Go 的私有数据里，卸载重装或清除数据后会丢失（桥接目录在共享存储上，不会丢）。插件在每次引擎启动时检查并补齐 / 修复这三个链接，也可以手动点「重建桥接」触发：
 
 - **DSH Go 手机原生界面**：对话输入框上方的「重建桥接」胶囊。
 - **Harness 网页界面（Web GUI）**：对话输入框左侧的「重建桥接」按钮，点击后结果通过底部浮动提示完整显示；在 **插件** 页打开 `dsh-magpie-bridge` 详情，还能看到三个链接的实时状态并重建。
 
-插件只创建或替换指向 Magpie 桥的符号链接：已有的用户文件、目录或第三方链接一律保留，不会穿过符号链接父目录；DSH Go 内找不到桥接目录时只清理自有的失效链接。
+插件只创建或替换指向 Magpie 桥的符号链接：已有的用户文件、目录或第三方链接一律保留，不会穿过符号链接父目录；DSH Go 内找不到桥接目录时只清理自有的失效链接。会话镜像只增删桥接目录 `sessions/` 下由它管理的 `session-*` / UUID 会话目录，不碰其他文件。
 
 ## 安装
 
@@ -46,6 +54,8 @@ dsh plugin --profile web add /sdcard/Download/dsh-magpie-bridge.tgz
 | `/api/magpie-bridge/resync` | `POST` | 与原生「重建桥接」相同的 `syncBridge()` |
 
 如果网页端没有出现按钮：确认插件版本为 0.2.2 或更高、已重启引擎并刷新页面；仍不显示时查看引擎日志中是否有 `dsh-magpie-bridge` 相关错误。
+
+Magpie 会话页看不到 DSH 会话时，确认插件版本为 **0.3.0** 或更高、引擎已重启（会话镜像在引擎内运行）、Magpie 设置里已允许读取 DeepSeek Harness 的会话，并等待首轮镜像完成（首次可能复制数百 MB）。可在终端确认桥接目录下已出现 `Download/Magpie/dsh-go-home/sessions/`。镜像间隔可用环境变量 `MAGPIE_BRIDGE_SESSIONS_EVERY_MS` 调整。
 
 ## 手动接桥（不装插件）
 

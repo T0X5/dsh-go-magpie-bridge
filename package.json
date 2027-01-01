@@ -1,7 +1,7 @@
 {
   "name": "dsh-magpie-bridge",
-  "version": "0.2.2",
-  "description": "Links the Magpie Android bridge (skills, instructions, Magpie MCP hub) into DSH Go on engine startup.",
+  "version": "0.3.0",
+  "description": "Links the Magpie Android bridge (skills, instructions, Magpie MCP hub) into DSH Go and mirrors DSH sessions for Magpie on engine startup.",
   "license": "MIT",
   "type": "module",
   "main": "lib/index.js",
