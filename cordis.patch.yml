@@ -1,0 +1,4 @@
+# Bundle layer: loads the host half that links the Magpie bridge on engine startup.
+- insert:
+    - id: dsh-magpie-bridge
+      name: dsh-magpie-bridge

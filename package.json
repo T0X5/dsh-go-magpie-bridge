@@ -1,0 +1,51 @@
+{
+  "name": "dsh-magpie-bridge",
+  "version": "0.1.0",
+  "description": "Links the Magpie Android bridge (skills, instructions, Magpie MCP hub) into DSH Go on engine startup.",
+  "license": "MIT",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./package.json": "./package.json",
+    "./cordis.patch.yml": "./cordis.patch.yml"
+  },
+  "files": [
+    "lib",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "pack:release": "npm pack --pack-destination dist"
+  },
+  "engines": {
+    "dsh": ">=0.2.1-rc.2 <0.3.0-0 || >=0.3.0-alpha.1 <0.4.0-0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "dshGo": {
+    "v": 1,
+    "title": {
+      "zh": "Magpie 桥接",
+      "en": "Magpie Bridge"
+    },
+    "icon": "bolt",
+    "contributes": {
+      "composer.actions": [
+        {
+          "id": "resync",
+          "label": {
+            "zh": "重建桥接",
+            "en": "Relink"
+          },
+          "icon": "bolt"
+        }
+      ]
+    }
+  }
+}
