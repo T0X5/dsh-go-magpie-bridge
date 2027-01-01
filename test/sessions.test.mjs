@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -91,6 +92,11 @@ describe('syncSessions', () => {
     writeSession(ctx.dshHome, '.dsh-go-lifecycle', 'session-abc', 'session.v4.jsonl.zstd', 'life')
     const result = await syncSessions(ctx.options)
     assert.equal(result.copied, 2)
+    assert.ok(result.watchDirs.includes(join(ctx.dshHome, 'sessions')))
+    assert.ok(result.watchDirs.includes(join(ctx.dshHome, 'sessions', '--proj--')))
+    assert.ok(result.watchDirs.includes(join(ctx.dshHome, 'sessions', '--proj--', 'session-abc')))
+    assert.ok(result.watchDirs.includes(join(ctx.dshHome, 'sessions', '--proj--', '03a2f689-bded-462c-bcb9-c0654ac98f87')))
+    assert.equal(result.watchDirs.some((dir) => dir.includes('mnemon') || dir.includes('.dsh-go-lifecycle')), false)
     assert.equal(existsSync(mirrored(ctx, '--proj--', 'session-abc', 'session.v4.jsonl.zstd')), true)
     assert.equal(existsSync(mirrored(ctx, '--proj--', '03a2f689-bded-462c-bcb9-c0654ac98f87', 'session.v4.jsonl.zstd')), true)
     assert.equal(existsSync(join(ctx.target, '--proj--', 'mnemon-run-v1-11111111-2222-3333-4444-555555555555')), false)
@@ -145,6 +151,7 @@ describe('syncSessions', () => {
     const noSource = await syncSessions(ctx2.options)
     assert.equal(noSource.bridge, BRIDGE_DIRS[0])
     assert.equal(noSource.copied, 0)
+    assert.deepEqual(noSource.watchDirs, [])
   })
 
   it('skips while another sync holds the mirror lock', async () => {
@@ -160,7 +167,12 @@ describe('syncSessions', () => {
     const ctx = setup()
     writeSession(ctx.dshHome, '--proj--', 'session-abc', 'session.v4.jsonl.zstd', 'aaaa')
     await syncSessions(ctx.options)
-    writeFileSync(join(ctx.dshHome, 'sessions', '--proj--', 'session-abc', 'session.v4.jsonl.zstd'), 'bbbb')
+    const source = join(ctx.dshHome, 'sessions', '--proj--', 'session-abc', 'session.v4.jsonl.zstd')
+    writeFileSync(source, 'bbbb')
+    // /tmp can keep the same mtime for two writes in one tick; make the
+    // rewrite visible as a new generation regardless of filesystem timing.
+    const later = new Date(Date.now() + 2000)
+    utimesSync(source, later, later)
     const result = await syncSessions(ctx.options)
     assert.equal(result.copied, 1)
     assert.equal(readFileSync(mirrored(ctx, '--proj--', 'session-abc', 'session.v4.jsonl.zstd'), 'utf8'), 'bbbb')

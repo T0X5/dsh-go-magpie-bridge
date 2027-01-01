@@ -11,12 +11,12 @@ Magpie 在共享存储维护桥接家目录 `Download/Magpie/dsh-go-home`（Debu
 | `~/.dsh/cordis.patch.yml` | `dsh-home.patch.yml` |
 | DSH Go 会话（单向镜像） | `sessions/` |
 
-DSH Go 的会话在 `$DSH_HOME/sessions`（引擎私有目录），而 Magpie 的会话页读取的是自己的 `$DSH_HOME/sessions`——在 Android 上就是桥接家目录。插件因此在引擎启动时以及之后每 15 秒，把真实会话增量镜像到桥接目录的 `sessions/`：
+DSH Go 的会话在 `$DSH_HOME/sessions`（引擎私有目录），而 Magpie 的会话页读取的是自己的 `$DSH_HOME/sessions`——在 Android 上就是桥接家目录。Android 应用沙箱不允许 Magpie 直接读取 DSH Go 的私有目录，而共享存储的 FUSE 又不支持 DSH Go 会话持久化需要的文件锁与硬链接，所以会话必须有一份镜像；这是跨应用读取的硬限制，不是重复复制。插件在引擎启动时、会话目录变化时（实时监听）以及每 15 秒兜底，把真实会话**增量**镜像到桥接目录的 `sessions/`：
 
 - 只镜像真正的对话会话（`session-*`）和它们的 UUID 子代理会话；mnemon 内部产生的 `session-*`/`mnemon-run-*`/`mnemon-task-*` 不镜像，避免污染 Magpie 会话列表。
-- 会话文件是追加写入的 zstd 帧，已存在的镜像只复制新增尾部；源文件被重写/截断时整份重拷。
+- 会话文件是追加写入的 zstd 帧，已存在的镜像只复制新增尾部；源文件被重写/截断时整份重拷。实时监听只挂在要镜像的会话目录上，mnemon 内部目录不占监听资源。
 - 镜像目录有自己的锁与状态文件，重复执行安全。
-- 这是单向镜像：在 Magpie 里删除会话只删镜像，下次同步会从 DSH Go 原会话恢复；要删除请以 DSH Go 为准。
+- 这是单向镜像：在 Magpie 里删除会话只删镜像，下次同步会从 DSH Go 原会话恢复；要删除请以 DSH Go 为准。Magpie 应用的会话页也会在删除入口标注这一点并阻止误删。
 
 这三个链接位于 DSH Go 的私有数据里，卸载重装或清除数据后会丢失（桥接目录在共享存储上，不会丢）。插件在每次引擎启动时检查并补齐 / 修复这三个链接，也可以手动点「重建桥接」触发：
 
@@ -55,7 +55,7 @@ dsh plugin --profile web add /sdcard/Download/dsh-magpie-bridge.tgz
 
 如果网页端没有出现按钮：确认插件版本为 0.2.2 或更高、已重启引擎并刷新页面；仍不显示时查看引擎日志中是否有 `dsh-magpie-bridge` 相关错误。
 
-Magpie 会话页看不到 DSH 会话时，确认插件版本为 **0.3.0** 或更高、引擎已重启（会话镜像在引擎内运行）、Magpie 设置里已允许读取 DeepSeek Harness 的会话，并等待首轮镜像完成（首次可能复制数百 MB）。可在终端确认桥接目录下已出现 `Download/Magpie/dsh-go-home/sessions/`。镜像间隔可用环境变量 `MAGPIE_BRIDGE_SESSIONS_EVERY_MS` 调整。
+Magpie 会话页看不到 DSH 会话时，确认插件版本为 **0.3.1** 或更高、引擎已重启（会话镜像在引擎内运行）、Magpie 设置里已允许读取 DeepSeek Harness 的会话，并等待首轮镜像完成（首次可能复制数百 MB）。可在终端确认桥接目录下已出现 `Download/Magpie/dsh-go-home/sessions/`。实时监听不可用时会退回定时镜像，间隔可用环境变量 `MAGPIE_BRIDGE_SESSIONS_EVERY_MS` 调整。
 
 ## 手动接桥（不装插件）
 
