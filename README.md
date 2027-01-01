@@ -13,7 +13,7 @@ Magpie 在共享存储维护桥接家目录 `Download/Magpie/dsh-go-home`（Debu
 这三个链接位于 DSH Go 的私有数据里，卸载重装或清除数据后会丢失（桥接目录在共享存储上，不会丢）。插件在每次引擎启动时检查并补齐 / 修复这三个链接，也可以手动点「重建桥接」触发：
 
 - **DSH Go 手机原生界面**：对话输入框上方的「重建桥接」胶囊。
-- **Harness 网页界面（Web GUI）**：对话输入框左侧的「重建桥接」按钮；在 **插件** 页打开 `dsh-magpie-bridge` 详情，还能看到三个链接的实时状态并重建。
+- **Harness 网页界面（Web GUI）**：对话输入框左侧的「重建桥接」按钮，点击后结果通过顶部浮动提示完整显示；在 **插件** 页打开 `dsh-magpie-bridge` 详情，还能看到三个链接的实时状态并重建。
 
 插件只创建或替换指向 Magpie 桥的符号链接：已有的用户文件、目录或第三方链接一律保留，不会穿过符号链接父目录；DSH Go 内找不到桥接目录时只清理自有的失效链接。
 
@@ -45,7 +45,7 @@ dsh plugin --profile web add /sdcard/Download/dsh-magpie-bridge.tgz
 | `/api/magpie-bridge/status` | `GET` | 只读检查三个链接的状态（不修改文件） |
 | `/api/magpie-bridge/resync` | `POST` | 与原生「重建桥接」相同的 `syncBridge()` |
 
-如果网页端没有出现按钮：确认插件版本为 0.2.0 或更高、已重启引擎并刷新页面；仍不显示时查看引擎日志中是否有 `dsh-magpie-bridge` 相关错误。
+如果网页端没有出现按钮：确认插件版本为 0.2.1 或更高、已重启引擎并刷新页面；仍不显示时查看引擎日志中是否有 `dsh-magpie-bridge` 相关错误。
 
 ## 手动接桥（不装插件）
 

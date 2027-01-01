@@ -14,6 +14,16 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const h = React.createElement
+    // 结果提示通过 portal 挂到 body，避免被输入框所在容器的 overflow 裁切；
+    // 宿主没有提供 react-dom 时退回原地渲染。
+    let portalToBody
+    try {
+      const dom = require('react-dom')
+      const portal = dom?.createPortal ?? dom?.default?.createPortal
+      if (typeof portal === 'function') portalToBody = (node) => portal(node, document.body)
+    } catch {
+      portalToBody = undefined
+    }
     const NS = 'dsh-magpie-bridge'
     const PKG = 'dsh-magpie-bridge'
     const STATUS_API = '/api/magpie-bridge/status'
@@ -70,6 +80,9 @@ window.__ModuleLoader__.load({
       success: 'var(--dsw-alias-state-success-primary, #2ea043)',
       warning: 'var(--dsw-alias-state-warning-primary, #d97706)',
       error: 'var(--dsw-alias-state-error-primary, #e5534b)',
+      toastBg: 'var(--dsw-alias-toast-bg, #1f2733)',
+      toastText: 'var(--dsw-alias-toast-label, #ffffff)',
+      toastShadow: 'var(--dsw-shadow-lv3, 0 8px 24px rgba(0,0,0,.35))',
       radiusMd: 'var(--dsw-radius-md, 8px)',
       radiusLg: 'var(--dsw-radius-xl, 12px)',
     }
@@ -77,6 +90,11 @@ window.__ModuleLoader__.load({
     const STYLE = [
       '.dshmb-btn{transition:background .12s ease}',
       '.dshmb-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,.12))}',
+      '.dshmb-toast{position:fixed;top:40px;left:50%;z-index:1100;pointer-events:none;display:flex;align-items:center;gap:8px;width:max-content;max-width:min(360px,calc(100vw - 32px));padding:10px 14px;border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-toast-bg,#1f2733);color:var(--dsw-alias-toast-label,#fff);font-size:13px;line-height:20px;box-shadow:var(--dsw-shadow-lv3,0 8px 24px rgba(0,0,0,.35));transform:translateX(-50%);animation:dshmb-toast-in .16s ease-out}',
+      '.dshmb-toast-icon{flex:none;display:inline-flex;align-items:center}',
+      '.dshmb-toast-text{min-width:0;overflow-wrap:anywhere}',
+      '@keyframes dshmb-toast-in{from{opacity:0;transform:translate(-50%,-6px)}to{opacity:1;transform:translate(-50%,0)}}',
+      '@media (prefers-reduced-motion: reduce){.dshmb-toast{animation:none}}',
     ].join('\n')
 
     function currentLocale(localeApi) {
@@ -121,12 +139,6 @@ window.__ModuleLoader__.load({
       return data.status
     }
 
-    function noticeColor(kind) {
-      if (kind === 'ok') return tokens.success
-      if (kind === 'error') return tokens.error
-      return tokens.tertiary
-    }
-
     function stateKey(state) {
       if (state === 'linked') return 'stateLinked'
       if (state === 'stale') return 'stateStale'
@@ -169,6 +181,62 @@ window.__ModuleLoader__.load({
           d: 'M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z',
         }),
       )
+    }
+
+    function CheckIcon() {
+      return h(
+        'svg',
+        {
+          width: 14,
+          height: 14,
+          viewBox: '0 0 24 24',
+          fill: 'none',
+          stroke: 'currentColor',
+          strokeWidth: 2,
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
+          'aria-hidden': 'true',
+          focusable: 'false',
+        },
+        h('path', { d: 'M20 6 9 17l-5-5' }),
+      )
+    }
+
+    /** 顶部浮动提示：portal 到 body，完整显示结果文案，不挤占输入框行。 */
+    function toastNode(notice) {
+      if (!notice) return null
+      const node = h(
+        'div',
+        {
+          className: 'dshmb-toast',
+          role: 'status',
+          'aria-live': 'polite',
+          'data-kind': notice.kind,
+        },
+        h('style', null, STYLE),
+        h(
+          'span',
+          {
+            className: 'dshmb-toast-icon',
+            style: {
+              color:
+                notice.kind === 'ok'
+                  ? 'var(--dsw-alias-state-success-primary, #2ea043)'
+                  : notice.kind === 'error'
+                    ? 'var(--dsw-alias-state-error-primary, #e5534b)'
+                    : tokens.toastText,
+            },
+          },
+          notice.kind === 'ok' ? h(CheckIcon) : h(BoltIcon),
+        ),
+        h('span', { className: 'dshmb-toast-text' }, notice.text),
+      )
+      if (portalToBody && typeof document !== 'undefined' && document.body) {
+        try {
+          return portalToBody(node)
+        } catch {}
+      }
+      return node
     }
 
     function chipStyle(busy) {
@@ -252,11 +320,9 @@ window.__ModuleLoader__.load({
       },
       entryLabel: {
         color: tokens.secondary,
-        overflow: 'hidden',
-        textOverflow: 'ellipsis',
-        whiteSpace: 'nowrap',
+        minWidth: 0,
+        overflowWrap: 'anywhere',
       },
-      notice: { margin: 0, fontSize: 12, lineHeight: '18px' },
     }
 
     function useResync(t, localeApi) {
@@ -303,7 +369,7 @@ window.__ModuleLoader__.load({
       const { busy, notice, run } = useResync(t, localeApi)
       return h(
         'div',
-        { style: { display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0 } },
+        { style: { display: 'inline-flex', alignItems: 'center', minWidth: 0 } },
         h('style', null, STYLE),
         h(
           'button',
@@ -318,25 +384,7 @@ window.__ModuleLoader__.load({
           h(BoltIcon),
           h('span', { style: { whiteSpace: 'nowrap' } }, busy ? t('relinking') : t('relink')),
         ),
-        notice
-          ? h(
-              'span',
-              {
-                role: 'status',
-                title: notice.text,
-                style: {
-                  fontSize: 12,
-                  lineHeight: '18px',
-                  color: noticeColor(notice.kind),
-                  whiteSpace: 'nowrap',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  maxWidth: 160,
-                },
-              },
-              notice.text,
-            )
-          : null,
+        toastNode(notice),
       )
     }
 
@@ -347,21 +395,6 @@ window.__ModuleLoader__.load({
         'div',
         { style: { display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0 } },
         h('style', null, STYLE),
-        notice
-          ? h(
-              'span',
-              {
-                role: 'status',
-                style: {
-                  fontSize: 12,
-                  lineHeight: '18px',
-                  color: noticeColor(notice.kind),
-                  maxWidth: 260,
-                },
-              },
-              notice.text,
-            )
-          : null,
         h(
           'button',
           {
@@ -375,6 +408,7 @@ window.__ModuleLoader__.load({
           h(BoltIcon),
           h('span', null, busy ? t('relinking') : t('relink')),
         ),
+        toastNode(notice),
       )
     }
 
@@ -459,9 +493,7 @@ window.__ModuleLoader__.load({
                 ),
               ),
             ),
-        notice
-          ? h('p', { role: 'status', style: { ...styles.notice, color: noticeColor(notice.kind) } }, notice.text)
-          : null,
+        toastNode(notice),
       )
     }
 

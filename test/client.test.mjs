@@ -91,7 +91,7 @@ function createReactHarness() {
   }
 }
 
-function loadClient(React) {
+function loadClient(React, extraModules = {}) {
   let definition
   const calls = []
   const timers = []
@@ -103,7 +103,7 @@ function loadClient(React) {
         },
       },
     },
-    document: { documentElement: { lang: 'zh-CN' } },
+    document: { documentElement: { lang: 'zh-CN' }, body: { tagName: 'BODY' } },
     fetch: async (url, init) => {
       calls.push({ url: String(url), init })
       return sandbox.__respond(url, init)
@@ -120,14 +120,15 @@ function loadClient(React) {
   assert.equal(typeof definition?.id, 'string', 'client bundle registers with the module loader')
   const plugin = definition.factory((id) => {
     if (id === 'react') return React
+    if (id in extraModules) return extraModules[id]
     throw new Error('unexpected require: ' + id)
   })
   return { definition, plugin, sandbox, calls, timers }
 }
 
-function setupClient(responder) {
+function setupClient(responder, extraModules = {}) {
   const harness = createReactHarness()
-  const { plugin, sandbox, calls, timers } = loadClient(harness.React)
+  const { plugin, sandbox, calls, timers } = loadClient(harness.React, extraModules)
   sandbox.__respond = responder
   let dictionaries
   const registrations = []
@@ -307,5 +308,33 @@ describe('client bundle', () => {
     findButton(tree).props.onClick()
     await harness.settle()
     assert.deepEqual(JSON.parse(calls[0].init.body), { locale: 'en' })
+  })
+
+  it('portals the result toast to document.body instead of squeezing the composer row', async () => {
+    const portals = []
+    const reactDom = {
+      createPortal(node, container) {
+        portals.push({ node, container })
+        return { type: 'portal', props: { container }, children: [node] }
+      },
+    }
+    const { harness, find, sandbox } = setupClient(
+      async () => ({ ok: true, status: 200, json: async () => ({ ok: true, message: 'Magpie 桥接已就绪', result: {} }) }),
+      { 'react-dom': reactDom },
+    )
+    const entry = find('conversation.input.left', 'dsh-magpie-bridge-relink')
+    const face = entry.options.inject()
+    const tree = harness.mount(entry.component, { t: face.t, localeApi: face.localeApi })
+    assert.equal(portals.length, 0)
+    findButton(tree).props.onClick()
+    const next = await harness.settle()
+    const portal = elements(next, (el) => el.type === 'portal')[0]
+    assert.ok(portal, 'toast is rendered through a portal')
+    assert.equal(portal.props.container, sandbox.document.body)
+    assert.match(textOf(portal), /Magpie 桥接已就绪/)
+    const directToast = (next.children ?? []).some(
+      (child) => child && typeof child === 'object' && child.props?.className === 'dshmb-toast',
+    )
+    assert.equal(directToast, false, 'no toast node stays inside the composer row')
   })
 })
